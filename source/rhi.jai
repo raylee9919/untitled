@@ -169,17 +169,50 @@
         pool:        *D3D12MA.Pool;
     }
 
+    Resource_State :: enum {
+        COMMON;
+        VERTEX_AND_CONSTANT_BUFFER;
+        INDEX_BUFFER;
+        RENDER_TARGET;
+        UNORDERED_ACCESS;
+        DEPTH_WRITE;
+        DEPTH_READ;
+        NON_PIXEL_SHADER_RESOURCE;
+        PIXEL_SHADER_RESOURCE;
+        INDIRECT_ARGUMENT;
+        COPY_DEST;
+        COPY_SOURCE;
+        RAYTRACING_ACCELERATION_STRUCTURE;
+        GENERIC_READ;
+        ALL_SHADER_RESOURCE;
+        PRESENT;
+    }
+
+    Resource_Type :: enum {
+        BUFFER;
+        TEXTURE;
+    }
+
     Resource :: struct {
+        type:         Resource_Type;
         allocation:  *D3D12MA.Allocation;
         resource:    *ID3D12Resource;
-        state:        D3D12_RESOURCE_STATES;
+        state:        Resource_State;
     }
 
     Buffer :: struct {
         #as using base: Resource;
+        type = .BUFFER;
 
         memory_type:  Memory_Type;
         size:         u64;
+    }
+
+    Texture :: struct {
+        #as using base: Resource;
+        type = .TEXTURE;
+
+        using desc: Texture_Desc;
     }
 
     Buffer_View :: struct {
@@ -187,12 +220,6 @@
         offset:     s64;
         size:       s64;
         writable:   bool;
-    }
-
-    Texture :: struct {
-        #as using base: Resource;
-
-        using desc: Texture_Desc;
     }
 
     Texture_View :: struct {
@@ -268,6 +295,102 @@
         #overlay (color[0]) depth:   float;
         #overlay (color[1]) stencil: u8;
     }
+
+    Pipeline :: struct {
+        desc:   Pipeline_Desc;
+        state: *ID3D12PipelineState;
+    }
+
+    Pipeline_Type :: enum {
+        GRAPHICS :: 0;
+        COMPUTE  :: 1;
+    }
+
+    Pipeline_Desc :: union type: Pipeline_Type {
+        .GRAPHICS ,, graphics: Graphics_Pipeline_Desc;
+        .COMPUTE  ,, compute:  Compute_Pipeline_Desc;
+    }
+
+    Graphics_Pipeline_Desc :: struct {
+        // Depth state
+        depth_enabled:   bool;
+        depth_compare:   Compare_Op;
+        depth_format:    Format;
+        stencil_enabled: bool;
+
+        // Attachment state, such as 'blend'
+        num_color_attachments: u32;
+        color_attachments: [MAX_COLOR_ATTACHMENTS] Attachment;
+
+        // Raster state
+        fill_mode:           Fill_Mode;
+        cull_mode:           Cull_Mode;
+        enable_depth_clip:   bool;
+        conservative_raster: bool;
+
+        // Bytecodes
+        vs_data: *void;
+        vs_size:  u64;
+
+        ps_data: *void;
+        ps_size:  u64;
+    }
+
+    Fill_Mode :: enum {
+        SOLID;
+        WIREFRAME;
+    }
+
+    Cull_Mode :: enum {
+        NONE;
+        CW;
+        CCW;
+    }
+
+    Blend_State :: struct {
+        enabled: bool;
+
+        color_src: Blend_Factor;
+        color_dst: Blend_Factor;
+        color_op:  Blend_Op;
+
+        alpha_src: Blend_Factor;
+        alpha_dst: Blend_Factor;
+        alpha_op:  Blend_Op;
+    }
+
+    Blend_Factor :: enum {
+        ZERO;
+        ONE;
+
+        SRC_COLOR;
+        ONE_MINUS_SRC_COLOR;
+        DST_COLOR;
+        ONE_MINUS_DST_COLOR;
+
+        SRC_ALPHA;
+        ONE_MINUS_SRC_ALPHA;
+        DST_ALPHA;
+        ONE_MINUS_DST_ALPHA;
+    }
+
+    Blend_Op :: enum {
+        ADD;
+        SUB;
+        REV_SUB;
+        MIN;
+        MAX;
+    }
+
+    Attachment :: struct {
+        format: Format;
+        blend:  Blend_State;
+    }
+
+    Compute_Pipeline_Desc :: struct {
+        // @Todo
+    }
+
 
 
 
@@ -594,9 +717,9 @@
         heap.free_list[i1] |= (1 << i2);
     }
 
-    init_encoder :: (device:  *Device,
-                     encoder: *Command_Encoder, 
-                     type:     Command_Type) -> bool {
+    init_command_encoder :: (device:  *Device,
+                             encoder: *Command_Encoder, 
+                             type:     Command_Type) -> bool {
         encoder.type = type;
         encoder.device = device;
 
@@ -623,7 +746,7 @@
         return true;
     }
 
-    deinit_encoder :: (using encoder: *Command_Encoder) {
+    deinit_command_encoder :: (using encoder: *Command_Encoder) {
         if encoder {
             safe_release(*list_7);
             safe_release(*list_0);
@@ -991,8 +1114,6 @@
             resource_desc.Flags = .ALLOW_UNORDERED_ACCESS;
         }
 
-        initial_state := D3D12_RESOURCE_STATES.COMMON;
-
         alloc_desc: D3D12MA.ALLOCATION_DESC;
         {
             using alloc_desc;
@@ -1007,7 +1128,7 @@
         }
 
         clear_value := null;
-        hr := D3D12MA.Allocator.CreateResource(device.d3d12ma, *alloc_desc, *resource_desc, initial_state, clear_value, *buffer.allocation, *uid(ID3D12Resource_UUID), xx *buffer.resource);
+        hr := D3D12MA.Allocator.CreateResource(device.d3d12ma, *alloc_desc, *resource_desc, D3D12_RESOURCE_STATES.COMMON, clear_value, *buffer.allocation, *uid(ID3D12Resource_UUID), xx *buffer.resource);
 
         if FAILED(hr) {
             log_error("D3D12MA::Allocator::CreateResource failed.");
@@ -1016,7 +1137,7 @@
 
         buffer.memory_type = memory_type;
         buffer.size = size;
-        buffer.state = initial_state;
+        buffer.state = .COMMON;
 
         return true;
     }
@@ -1071,7 +1192,7 @@
             desc := D3D12_SHADER_RESOURCE_VIEW_DESC.{
                 Format                     = .R32_TYPELESS,
                 ViewDimension              = .BUFFER,
-                Shader4ComponentMapping    = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Shader4ComponentMapping    = cast(u32) D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING(),
 
                 Buffer = {
                     FirstElement        = offset_index,
@@ -1153,16 +1274,14 @@
             CustomPool = allocator.pool;
         }
 
-        initial_state := D3D12_RESOURCE_STATES.COMMON;
-
-        hr := D3D12MA.Allocator.CreateResource(device.d3d12ma, *alloc_desc, *resource_desc, initial_state, ifx clear_op then *clear_value else null, *texture.allocation, *uid(ID3D12Resource_UUID), xx *texture.resource);
+        hr := D3D12MA.Allocator.CreateResource(device.d3d12ma, *alloc_desc, *resource_desc, D3D12_RESOURCE_STATES.COMMON, ifx clear_op then *clear_value else null, *texture.allocation, *uid(ID3D12Resource_UUID), xx *texture.resource);
 
         if FAILED(hr) {
             log_error("D3D12MA::Allocator::CreateResource failed.");
             return false;
         }
 
-        texture.state = initial_state;
+        texture.state = .COMMON;
 
         return true;
     }
@@ -1188,6 +1307,238 @@
         ID3D12GraphicsCommandList_CopyBufferRegion(encoder.list_7, dst.resource, dst_offset, src.resource, src_offset, size);
     }
 
+    /*
+      Texture is quite a hassle.
+    
+      Copying texture *must* be done through 'CopyTextureRegion', according to MSDN,
+      and one must specify 'D3D12_TEXTURE_COPY_LOCATION', which is a tagged 
+      union, for both source and destination resources. There are two tags: 
+      'SUBRESOURCE_INDEX' and 'PLACED_FOOTPRINT'.
+    
+      Simple thing first. You just compute the destination texture's 
+      'SUBRESOURCE_INDEX' via 'D3D12CalcSubresource'.
+    
+      'D3D12_PLACED_SUBRESOURCE_FOOTPRINT' consists of two fields: 'Offset' and 'Footprint'. 
+    
+      'Offset' is just an offset in d3d12 resource buffer, and it should be aligned 
+      to D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, which is 512 bytes.
+    
+      One must specify dimension (width, height, depth) and pitch in a 'Footprint'.
+      You know what? the pitch must be aligned to D3D12_TEXTURE_DATA_PITCH_ALIGNMENT.
+    
+      One must specify "origin" of the destination in 'CopyTextureRegion', and 
+      it is represented as three unsigned ints. Understandable.
+    
+      There's also an optional 'srcBox' parameter that specifies the source origin 
+      and the dimensions of both the source and destination.
+    */
+    Box :: struct {
+        x, y, z, width, height, depth: u32;
+    }
+
+    copy_buffer_to_texture :: (encoder:    *Command_Encoder, 
+                               dst:        *Texture, 
+                               src:        *Buffer, 
+                               src_offset:  u32, 
+                               src_pitch:   u32,
+                               src_box:     Box,
+                               mip:         u32, 
+                               layer:       u32) {
+
+        assert(src_pitch  % D3D12_TEXTURE_DATA_PITCH\   _ALIGNMENT == 0);
+        assert(src_offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT == 0);
+
+        width  := src_box.width;
+        height := src_box.height;
+        depth  := src_box.depth;
+
+        if is_block_compressed(dst.format) {
+            width  = cast(u32) align_forward(width,  4);
+            height = cast(u32) align_forward(height, 4);
+        }
+
+        src_loc := D3D12_TEXTURE_COPY_LOCATION.{
+            pResource       = src.resource,
+            Type            = .PLACED_FOOTPRINT,
+            PlacedFootprint = .{
+                Offset = src_offset,
+                Footprint = .{
+                    Format   = to_dxgi_format(dst.format),
+                    Width    = width,
+                    Height   = height,
+                    Depth    = depth,
+                    RowPitch = src_pitch,
+                }
+            }
+        };
+
+        dst_loc := D3D12_TEXTURE_COPY_LOCATION.{
+            pResource        = dst.resource,
+            Type             = .SUBRESOURCE_INDEX,
+            SubresourceIndex = D3D12CalcSubresource(mip, layer, 0, dst.mip_levels, dst.depth)
+        };
+
+        src_box_ := D3D12_BOX.{
+            right  = width,
+            bottom = height,
+            back   = depth
+        };
+
+        ID3D12GraphicsCommandList_CopyTextureRegion(encoder.list_7, *dst_loc, src_box.x, src_box.y, src_box.z, *src_loc, *src_box_);
+    }
+
+    copy_texture_to_texture :: (encoder: *Command_Encoder, dst: *Texture, src: *Texture) {
+        // @Todo
+    }
+
+    init_pipeline :: (device: *Device, pipeline: *Pipeline, desc: *Pipeline_Desc, cache: *void = null, size: int = 0) -> bool {
+        pipeline.desc = desc;
+
+        if #complete desc.type == {
+            case .GRAPHICS;
+                using desc.graphics;
+
+                using pipeline_desc := D3D12_GRAPHICS_PIPELINE_STATE_DESC.{
+                    pRootSignature = device.global_root_signature,
+
+                    // No DS, HS, GS. They are failed experiments. No SO atm.
+                    VS.pShaderBytecode = vs_data,
+                    VS.BytecodeLength  = vs_size,
+
+                    PS.pShaderBytecode = ps_data,
+                    PS.BytecodeLength  = ps_size,
+
+                    InputLayout = .{null,0},
+                    PrimitiveTopologyType = .TRIANGLE,
+
+                    SampleDesc = .{1,0},
+
+                    Flags = .NONE,
+                };
+
+                // Color attachments
+                {
+                    if num_color_attachments > MAX_COLOR_ATTACHMENTS {
+                        log_error("number of color attachments must be less or equal than '%'.", MAX_COLOR_ATTACHMENTS);
+                        return false;
+                    }
+
+                    NumRenderTargets = num_color_attachments;
+
+                    BlendState.AlphaToCoverageEnable  = .FALSE;
+                    BlendState.IndependentBlendEnable = .TRUE;
+                    SampleMask = 0xffff_ffff;
+
+                    for 0..num_color_attachments-1 {
+                        using a := color_attachments[it];
+                        using b := color_attachments[it].blend;
+                        using r := *BlendState.RenderTarget[it];
+
+                        RTVFormats[it] = to_dxgi_format(format);
+
+                        BlendEnable = ifx enabled then .TRUE else .FALSE;
+
+                        if enabled {
+                            SrcBlend       = to_d3d12_blend_factor(color_src);
+                            DestBlend      = to_d3d12_blend_factor(color_dst);
+                            BlendOp        = to_d3d12_blend_op(color_op);
+
+                            SrcBlendAlpha  = to_d3d12_blend_factor(alpha_src);
+                            DestBlendAlpha = to_d3d12_blend_factor(alpha_dst);
+                            BlendOpAlpha   = to_d3d12_blend_op(alpha_op);
+                        }
+
+                        LogicOpEnable = .FALSE;
+                        LogicOp = .NOOP;
+
+                        RenderTargetWriteMask = cast(u8) D3D12_COLOR_WRITE_ENABLE.ALL;
+                    }
+                }
+
+                // Raster state
+                {
+                    using RasterizerState;
+
+                    FillMode               = to_d3d12_fill_mode(fill_mode);
+                    CullMode               = ifx cull_mode == .NONE then  .NONE else .BACK;
+                    FrontCounterClockwise  = ifx cull_mode ==  .CCW then .FALSE else .TRUE;
+                    DepthBias              = 0;
+                    DepthBiasClamp         = 0;
+                    SlopeScaledDepthBias   = 0;
+                    DepthClipEnable        = ifx enable_depth_clip then .TRUE else .FALSE;
+                    MultisampleEnable      = .FALSE;
+                    AntialiasedLineEnable  = .FALSE;
+                    ForcedSampleCount      = 0;
+                    ConservativeRaster     = ifx conservative_raster then .ON else .OFF;
+                }
+
+                // Depth stencil
+                {
+                    using DepthStencilState;
+
+                    DepthEnable = ifx depth_enabled then .TRUE else .FALSE;
+                    if depth_enabled {
+                        DSVFormat      = to_dxgi_format(depth_format);
+                        DepthWriteMask = .ALL;
+                        DepthFunc      = to_d3d12_comparison_func(depth_compare);
+                    }
+                    StencilEnable = ifx stencil_enabled then .TRUE else .FALSE;
+                }
+
+            case .COMPUTE;
+                // @Todo
+                assert(false, "Incomplete atm.");
+        }
+
+        return true;
+    }
+
+    deinit_pipeline :: (using pipeline: *Pipeline) {
+        safe_release(state);
+        memset(pipeline, 0, size_of(Pipeline));
+    }
+
+    resource_barrier :: (encoder:  *Command_Encoder, 
+                         resource: *Resource, 
+                         after:     Resource_State) {
+
+        if #complete resource.type == {
+            case .BUFFER;
+                // @Todo
+                assert(false, "Not supported atm.");
+
+            case .TEXTURE;
+                barrier := D3D12_TEXTURE_BARRIER.{
+                    SyncBefore   = to_d3d12_barrier_sync(resource.state),
+                    SyncAfter    = to_d3d12_barrier_sync(after),
+                    AccessBefore = to_d3d12_barrier_access(resource.state),
+                    AccessAfter  = to_d3d12_barrier_access(after),
+                    LayoutBefore = to_d3d12_barrier_layout(resource.state),
+                    LayoutAfter  = to_d3d12_barrier_layout(after),
+                    pResource    = resource.resource,
+                    Flags        = .NONE
+                };
+
+                barrier.Subresources = .{
+                    // @Todo
+                    // IndexOrFirstMipLevel: u32;
+                    // NumMipLevels:         u32;
+                    // FirstArraySlice:      u32;
+                    // NumArraySlices:       u32;
+                    // FirstPlane:           u32;
+                    // NumPlanes:            u32;
+                };
+
+                group := D3D12_BARRIER_GROUP.{
+                    Type             = .TEXTURE,
+                    NumBarriers      = 1,
+                    pTextureBarriers = *barrier
+                };
+
+                ID3D12GraphicsCommandList7_Barrier(encoder.list_7, 1, *group);
+        }
+
+    }
 
 
 
@@ -1195,7 +1546,7 @@
     #scope_file
 
 
-    D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING :: 5768; // @Robustness
+    MAX_COLOR_ATTACHMENTS    :: 8;
     MAX_32BIT_PUSH_CONSTANTS :: 32;
 
 
@@ -1354,10 +1705,186 @@
         }
     }
 
+    to_d3d12_blend_factor :: (factor: Blend_Factor) -> D3D12_BLEND {
+        if #complete factor == {
+            case .ZERO;                 return .ZERO;
+            case .ONE;                  return .ONE;
+
+            case .SRC_COLOR;            return .SRC_COLOR;
+            case .ONE_MINUS_SRC_COLOR;  return .INV_SRC_COLOR;  
+            case .DST_COLOR;            return .DEST_COLOR;              
+            case .ONE_MINUS_DST_COLOR;  return .INV_DEST_COLOR;  
+
+            case .SRC_ALPHA;            return .SRC_ALPHA;
+            case .ONE_MINUS_SRC_ALPHA;  return .INV_SRC_ALPHA;
+            case .DST_ALPHA;            return .DEST_ALPHA;
+            case .ONE_MINUS_DST_ALPHA;  return .INV_DEST_ALPHA;    
+        }
+    }
+
+    to_d3d12_blend_op :: (op: Blend_Op) -> D3D12_BLEND_OP {
+        if #complete op == {
+            case .ADD;     return .ADD;
+            case .SUB;     return .SUBTRACT;
+            case .REV_SUB; return .REV_SUBTRACT;
+            case .MIN;     return .MIN;
+            case .MAX;     return .MAX;
+        }
+    }
+
+    to_d3d12_fill_mode :: (mode: Fill_Mode) -> D3D12_FILL_MODE {
+        if #complete mode == {
+            case .SOLID;     return .SOLID;
+            case .WIREFRAME; return .WIREFRAME;
+        }
+    }
+
+    to_d3d12_barrier_sync :: (state: Resource_State) -> D3D12_BARRIER_SYNC {
+        if state == {
+            case .COMMON;
+                return .ALL;
+
+            case .VERTEX_AND_CONSTANT_BUFFER;
+                return .ALL_SHADING;
+
+            case .INDEX_BUFFER;
+                return .INDEX_INPUT;
+
+            case .RENDER_TARGET;
+                return .RENDER_TARGET;
+
+            case .UNORDERED_ACCESS;
+                return .ALL_SHADING;
+
+            case .DEPTH_WRITE; #through;
+            case .DEPTH_READ;
+                return .DEPTH_STENCIL;
+
+            case .NON_PIXEL_SHADER_RESOURCE;
+                return .NON_PIXEL_SHADING;
+
+            case .PIXEL_SHADER_RESOURCE;
+                return .PIXEL_SHADING;
+
+            case .INDIRECT_ARGUMENT;
+                return .EXECUTE_INDIRECT;
+
+            case .COPY_DEST; #through;
+            case .COPY_SOURCE;
+                return .COPY;
+
+            case .RAYTRACING_ACCELERATION_STRUCTURE;
+                return .RAYTRACING | .BUILD_RAYTRACING_ACCELERATION_STRUCTURE | .COPY_RAYTRACING_ACCELERATION_STRUCTURE;
+
+            case .GENERIC_READ;
+                return .ALL_SHADING | .INDEX_INPUT | .EXECUTE_INDIRECT | .COPY;
+
+            case .ALL_SHADER_RESOURCE;
+                return .ALL_SHADING;
+
+            case .PRESENT;
+                return .ALL;
+
+            case;
+                return .ALL;
+        }
+    }
+
+    to_d3d12_barrier_access :: (state: Resource_State) -> D3D12_BARRIER_ACCESS { 
+        if state == {
+            case .COMMON;
+                return .COMMON;
+
+            case .VERTEX_AND_CONSTANT_BUFFER;
+                return .VERTEX_BUFFER | .CONSTANT_BUFFER;
+
+            case .INDEX_BUFFER;
+                return .INDEX_BUFFER;
+
+            case .RENDER_TARGET;
+                return .RENDER_TARGET;
+
+            case .UNORDERED_ACCESS;
+                return .UNORDERED_ACCESS;
+
+            case .DEPTH_WRITE;
+                return .DEPTH_STENCIL_WRITE;
+
+            case .DEPTH_READ;
+                return .DEPTH_STENCIL_READ;
+
+            case .NON_PIXEL_SHADER_RESOURCE; #through;
+            case .PIXEL_SHADER_RESOURCE; #through;
+            case .ALL_SHADER_RESOURCE;
+                return .SHADER_RESOURCE;
+
+            case .INDIRECT_ARGUMENT;
+                return .INDIRECT_ARGUMENT;
+
+            case .COPY_DEST;
+                return .COPY_DEST;
+
+            case .COPY_SOURCE;
+                return .COPY_SOURCE;
+
+            case .RAYTRACING_ACCELERATION_STRUCTURE;
+                return .RAYTRACING_ACCELERATION_STRUCTURE_READ | .RAYTRACING_ACCELERATION_STRUCTURE_WRITE;
+
+            case .GENERIC_READ;
+                return .VERTEX_BUFFER | .CONSTANT_BUFFER | .INDEX_BUFFER | .SHADER_RESOURCE | .INDIRECT_ARGUMENT | .COPY_SOURCE;
+
+            case .PRESENT;
+                return .COMMON;
+
+            case;
+                return .COMMON;
+        }
+    }
+
+    to_d3d12_barrier_layout :: (state: Resource_State) -> D3D12_BARRIER_LAYOUT {
+        if state == {
+            case .COMMON;
+                return .COMMON;
+
+            case .RENDER_TARGET;
+                return .RENDER_TARGET;
+
+            case .UNORDERED_ACCESS;
+                return .UNORDERED_ACCESS;
+
+            case .DEPTH_WRITE;
+                return .DEPTH_STENCIL_WRITE;
+
+            case .DEPTH_READ;
+                return .DEPTH_STENCIL_READ;
+
+            case .NON_PIXEL_SHADER_RESOURCE; #through;
+            case .PIXEL_SHADER_RESOURCE; #through;
+            case .ALL_SHADER_RESOURCE;
+                return .SHADER_RESOURCE;
+
+            case .COPY_DEST;
+                return .COPY_DEST;
+
+            case .COPY_SOURCE;
+                return .COPY_SOURCE;
+
+            case .GENERIC_READ;
+                return .GENERIC_READ;
+
+            case .PRESENT;
+                return .PRESENT;
+
+            case;
+                return .COMMON;
+        }
+    }
+
+
     to_srv :: (using texture: *Texture) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
         using result := D3D12_SHADER_RESOURCE_VIEW_DESC.{
             Format                  = to_dxgi_format(texture.format),
-            Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Shader4ComponentMapping = cast(u32) D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING(),
         };
 
         if #complete dimension == {
@@ -1595,4 +2122,27 @@
     is_shader_visible :: (type: D3D12_DESCRIPTOR_HEAP_TYPE) -> bool {
         return type == .CBV_SRV_UAV || type == .SAMPLER;
     }
+
+    is_block_compressed :: (format: Format) -> bool {
+        if format == {
+            case .BC1_UNORM;       #through;
+            case .BC1_UNORM_SRGB;  #through;    
+            case .BC3_UNORM;       #through;    
+            case .BC3_UNORM_SRGB;  #through;    
+            case .BC4_UNORM;       #through;    
+            case .BC5_UNORM;       #through;    
+            case .BC6H_UFLOAT;     #through;    
+            case .BC7_UNORM;       #through;    
+            case .BC7_UNORM_SRGB;
+                return true;
+            case; 
+                return false;
+        }
+    }
+
+    // From d3dx12.h
+    D3D12CalcSubresource :: (MipSlice: u32, ArraySlice: u32, PlaneSlice: u32, MipLevels: u32, ArraySize: u32) -> u32 {
+        return MipSlice + ArraySlice * MipLevels + PlaneSlice * MipLevels * ArraySize;
+    }
+
 }
