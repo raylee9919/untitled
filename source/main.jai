@@ -36,13 +36,18 @@ main :: () {
     assert(init_texture(*device, *texture_allocator, false, *tex, .{
         dimension   = ._2D,
         format      = .RGBA8_UNORM,
-        usage_flags = .SAMPLED,
-        name        = "foo",
+        usage_flags = .SAMPLED | .STORAGE,
         width       = 1024,
         height      = 1024,
         mip_levels  = 1, 
-        depth       = 1,
-    }, null));
+        num_layers  = 1,
+    }, null, "Texture Name Here"));
+
+    v1: Texture_View;
+    init_texture_view(*device, *tex, *v1, .SAMPLED);
+
+    v2: Texture_View;
+    init_texture_view(*device, *tex, *v1, .STORAGE);
 
 
     while !should_quit {
@@ -57,9 +62,11 @@ main :: () {
 #import "Input";
 #import "Bit_Operations";
 #import "Random";
-#load "rhi.jai";
+
+using Math :: #import "Mathlib";
+using RHI  :: #import "RHI"(DEBUG = DEBUG);
 
 #if OS == .WINDOWS {
-    #import     "Windows";
-    #import     "Windows_Utf8";
+    #import "Windows";
+    #import "Windows_Utf8";
 }

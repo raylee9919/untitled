@@ -1,5 +1,3 @@
-#module_parameters ()(INCLUDE_DEBUG_BINDINGS := false);
-
 WKPDID_D3DDebugObjectName :: "429b8c22-9188-4b0c-8742-acb0bf85c200";
 
 D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING :: (Src0: s32, Src1: s32, Src2: s32, Src3: s32) -> D3D12_SHADER_COMPONENT_MAPPING { 
@@ -69,6 +67,4 @@ D3D12_DECODE_IS_ANISOTROPIC_FILTER :: (D3D12Filter: D3D12_FILTER) -> bool {
 #import "d3d_compiler";
 
 #load "d3d12_bindings.jai";
-#if INCLUDE_DEBUG_BINDINGS {
-    #load "d3d12_debug_bindings.jai";
-}
+#load "d3d12_debug_bindings.jai";
