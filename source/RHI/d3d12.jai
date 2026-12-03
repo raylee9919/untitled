@@ -24,6 +24,7 @@ Device :: struct {
     device_0:  *ID3D12Device;
     device_10: *ID3D12Device10;
 
+    ctx: #Context;
     allocator: Allocator;
 
     #if DEBUG {
@@ -160,16 +161,6 @@ Render_View :: struct {
     using descriptor: Descriptor;
 }
 
-Texture_Desc :: struct {
-    dimension:   Dimension;
-    format:      Format;
-    usage_flags: Usage_Flags;
-    width:       u32;
-    height:      u32;
-    mip_levels:  u16;
-    num_layers:  u16; // or array length
-}
-
 Pipeline :: struct {
     desc:   Pipeline_Desc;
     state: *ID3D12PipelineState;
@@ -209,19 +200,10 @@ Compute_Pipeline_Desc :: struct {
     // @Todo
 }
 
-Attachment :: struct {
-    view:     Render_View;
-    load_op:  Load_Op;
-    store_op: Store_Op;
-    union {
-        clear_color: [4] float;
-        clear_depth: float;
-    }
-}
-
 init_device :: (device: *Device, allocator: Allocator) -> bool {
     hr: HRESULT;
 
+    device.ctx = context;
     remember_allocators(device,, allocator);
 
     #if DEBUG {
@@ -327,7 +309,7 @@ init_device :: (device: *Device, allocator: Allocator) -> bool {
             return false;
         }
 
-        ID3D12InfoQueue1_RegisterMessageCallback(info_queue_1, d3d12_message_callback, .D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, null, *device.callback_cookie);
+        ID3D12InfoQueue1_RegisterMessageCallback(info_queue_1, d3d12_message_callback, .D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, device, *device.callback_cookie);
         ID3D12InfoQueue_SetMuteDebugOutput(info_queue_1, .TRUE);
 
         ID3D12InfoQueue_SetBreakOnSeverity(info_queue_0, .D3D12_MESSAGE_SEVERITY_CORRUPTION, .TRUE);
@@ -552,8 +534,8 @@ dealloc_descriptor :: (using d: *Descriptor) {
 }
 
 init_command_encoder :: (device:  *Device,
-encoder: *Command_Encoder, 
-type:     Command_Type) -> bool {
+                         encoder: *Command_Encoder, 
+                         type:     Command_Type) -> bool {
     encoder.type = type;
     encoder.device = device;
 
@@ -588,7 +570,7 @@ deinit_command_encoder :: (using encoder: *Command_Encoder) {
     }
 }
 
-begin :: (using encoder: *Command_Encoder) {
+begin_command_encoder :: (using encoder: *Command_Encoder) {
     assert(!is_encoding);
     is_encoding = true;
     ID3D12CommandAllocator_Reset(allocator);
@@ -601,7 +583,7 @@ begin :: (using encoder: *Command_Encoder) {
     }
 }
 
-end :: (using encoder: *Command_Encoder) {
+end_command_encoder :: (using encoder: *Command_Encoder) {
     assert(is_encoding);
     is_encoding = false;
     ID3D12GraphicsCommandList_Close(list_7);
@@ -617,7 +599,6 @@ submit :: (using encoder: *Command_Encoder) {
             ID3D12CommandQueue_ExecuteCommandLists(device. transfer_queue.queue_0, 1, cast(**ID3D12CommandList) *list_7);
     }
 }
-
 
 init_semaphore :: (device: *Device, using s: *Semaphore) -> bool {
     init: u64 = 0;
@@ -658,7 +639,6 @@ get_completed_value :: (using s: *Semaphore) -> u64 {
     return ID3D12Fence_GetCompletedValue(fence);
 }
 
-
 init_sampler :: (device: *Device, s: *Sampler, using desc: Sampler_Desc) {
     s.descriptor = alloc_descriptor(*device.sampler_heap);
 
@@ -686,20 +666,28 @@ deinit_sampler :: (s: *Sampler) {
     memset(s, 0, size_of(Sampler));
 }
 
-
 init_swapchain :: (device:          *Device, 
                    s:               *Swapchain, 
                    native_window:   *void, 
                    width:            u32, 
                    height:           u32, 
-                   backbuffer_count: u32) -> bool {
+                   count:            s32) -> bool, [MAX_SURFACE_COUNT] Texture {
+
+    textures: [MAX_SURFACE_COUNT] Texture;
+
+    if count > MAX_SURFACE_COUNT || count <= 0 {
+        log_error("Surface count must be [1, %].", MAX_SURFACE_COUNT);
+        return false, textures;
+    }
+
+    format := Format.RGBA8_UNORM;
 
     hwnd: HWND = cast(HWND) native_window;
 
     swapchain_desc: DXGI_SWAP_CHAIN_DESC1 = .{
         Width  = width,
         Height = height,
-        Format = .R8G8B8A8_UNORM,
+        Format = to_dxgi_format(format),
         Stereo = .FALSE,
 
         // FLIP presentation model disallow MSAA framebuffer.
@@ -708,7 +696,7 @@ init_swapchain :: (device:          *Device,
         SampleDesc = .{ 1, 0 },
 
         BufferUsage = .RENDER_TARGET_OUTPUT | .SHADER_INPUT,
-        BufferCount = backbuffer_count,
+        BufferCount = xx count,
         Scaling = .NONE,
 
         SwapEffect = .FLIP_DISCARD,
@@ -720,7 +708,7 @@ init_swapchain :: (device:          *Device,
     allow_tearing: BOOL = .FALSE;
     if FAILED(IDXGIFactory5_CheckFeatureSupport(device.factory_6, .PRESENT_ALLOW_TEARING, *allow_tearing, size_of(BOOL))) {
         log_error("Error while checking support for allow tearing feature.");
-        return false;
+        return false, textures;
     }
 
     if allow_tearing {
@@ -734,18 +722,37 @@ init_swapchain :: (device:          *Device,
     hr := IDXGIFactory2_CreateSwapChainForHwnd(device.factory_6, device.graphics_queue.queue_0, hwnd, *swapchain_desc, null, null, *swapchain_1);
     if FAILED(hr) {
         log_error("IDXGIFactory2_CreateSwapChainForHwnd failed.");
-        return false;
+        return false, textures;
     }
 
     hr = IUnknown_QueryInterface(swapchain_1, *uid(IDXGISwapChain4_UUID), xx *s.swapchain_4);
     if FAILED(hr) {
         log_error("QueryInterface for IDXGISwapChain4 failed.");
-        return false;
+        return false, textures;
     }
 
 
     // Disable Alt + Enter changing monitor resolution to match window size.
     IDXGIFactory_MakeWindowAssociation(device.factory_6, hwnd, xx DXGI_MWA.NO_ALT_ENTER);
+
+
+    // Get resources
+    for 0..count-1 {
+        textures[it] = .{
+            type  = .TEXTURE,
+            state = .COMMON,
+            desc = .{
+                dimension   = ._2D,
+                format      = format,
+                usage_flags = .SAMPLED | .COLOR_ATTACHMENT,
+                width       = width,
+                height      = height,
+                mip_levels  = 1,
+                num_layers  = 1,
+            }
+        };
+        IDXGISwapChain_GetBuffer(s.swapchain_4, xx it, *uid(ID3D12Resource_UUID), xx *textures[it].resource);
+    }
 
 
     // Get initial backbuffer index.
@@ -754,12 +761,12 @@ init_swapchain :: (device:          *Device,
 
     // Get frame waitable object.
     s.frame_waitable_object = IDXGISwapChain2_GetFrameLatencyWaitableObject(s.swapchain_4);
-    if IDXGISwapChain2_SetMaximumFrameLatency(s.swapchain_4, backbuffer_count - 1) != S_OK {
+    if IDXGISwapChain2_SetMaximumFrameLatency(s.swapchain_4, cast(u32)(count - 1)) != S_OK {
         log_error("IDXGISwapChain2_SetMaximumFrameLatency() failed.");
-        return false;
+        return false, textures;
     }
 
-    return true;
+    return true, textures;
 }
 
 deinit_swapchain :: (using s: *Swapchain) {
@@ -778,8 +785,7 @@ present :: (s: *Swapchain, sync_interval: u32) {
     s.current_backbuffer = IDXGISwapChain3_GetCurrentBackBufferIndex(s.swapchain_4);
 }
 
-set_viewport :: (encoder: *Command_Encoder, 
-using viewport: Viewport) {
+set_viewport :: (encoder: *Command_Encoder, using viewport: Viewport) {
     v: D3D12_VIEWPORT = .{
         TopLeftX = x,
         TopLeftY = y,
@@ -791,8 +797,7 @@ using viewport: Viewport) {
     ID3D12GraphicsCommandList_RSSetViewports(encoder.list_7, 1, *v);
 }
 
-set_scissor :: (encoder: *Command_Encoder, 
-using scissor: Scissor) {
+set_scissor :: (encoder: *Command_Encoder, using scissor: Scissor) {
     r: D3D12_RECT = .{
         left   = x,
         top    = y,
@@ -803,9 +808,9 @@ using scissor: Scissor) {
 }
 
 push_constants :: (encoder:    *Command_Encoder, 
-root_index:  u32, 
-data:       *void, 
-size:        s64) {
+                   root_index:  u32, 
+                   data:       *void, 
+                   size:        s64) {
 
     assert(align_forward(size,4) / 4 <= MAX_32BIT_PUSH_CONSTANTS);
     count := cast(u32) (size / 4);
@@ -823,22 +828,22 @@ size:        s64) {
 }
 
 draw :: (encoder:       *Command_Encoder, 
-num_vertices:   u32, 
-num_instances:  u32, 
-first_vertex:   u32, 
-first_instance: u32) {
+         num_vertices:   u32, 
+         num_instances:  u32, 
+         first_vertex:   u32, 
+         first_instance: u32) {
     assert(encoder.type == .GRAPHICS);
     ID3D12GraphicsCommandList_DrawInstanced(encoder.list_7, num_vertices, num_instances, first_vertex, first_instance);
 }
 
 draw_indexed :: (encoder:       *Command_Encoder, 
-index_buffer:  *Buffer,
-index_size:     u32,
-num_indices:    u32, 
-num_instances:  u32,
-first_index:    u32, 
-first_vertex:   u32,
-first_instance: u32) {
+                 index_buffer:  *Buffer,
+                 index_size:     u32,
+                 num_indices:    u32, 
+                 num_instances:  u32,
+                 first_index:    u32, 
+                 first_vertex:   u32,
+                 first_instance: u32) {
     view := D3D12_INDEX_BUFFER_VIEW.{
         BufferLocation = ID3D12Resource_GetGPUVirtualAddress(index_buffer.resource),
         Format         = ifx index_size == 2 then .R16_UINT else .R32_UINT,
@@ -849,8 +854,7 @@ first_instance: u32) {
     ID3D12GraphicsCommandList_DrawIndexedInstanced(encoder.list_7, num_indices, num_instances, first_index, cast(s32) first_vertex, first_instance);
 }
 
-
-signal_queue :: (device: *Device, type: Command_Type, semaphore: *Semaphore, value: u64) {
+signal :: (device: *Device, type: Command_Type, semaphore: *Semaphore, value: u64) {
     if #complete type == {
         case .GRAPHICS;
             ID3D12CommandQueue_Signal(device.graphics_queue.queue_0, semaphore.fence, value);
@@ -922,11 +926,11 @@ deinit_allocator :: (a: *Memory_Allocator) {
 }
 
 init_buffer :: (device:      *Device, 
-buffer:      *Buffer, 
-allocator:   *Memory_Allocator, 
-memory_type:  Memory_Type, 
-size:         u64, 
-use_own_heap: bool) -> bool {
+                buffer:      *Buffer, 
+                allocator:   *Memory_Allocator, 
+                memory_type:  Memory_Type, 
+                size:         u64, 
+                use_own_heap: bool) -> bool {
 
     if memory_type != allocator.memory_type {
         log_error("Memory type mismatch: Buffer to be allocated and the allocator disagree with the memory type.");
@@ -1384,9 +1388,15 @@ deinit_pipeline :: (using pipeline: *Pipeline) {
 }
 
 set_pipeline :: (using encoder: *Command_Encoder, using pipeline: Pipeline) {
-    ID3D12GraphicsCommandList_SetGraphicsRootSignature(list_7, device.global_root_signature);
+    if #complete desc.type == {
+        case .GRAPHICS;
+            ID3D12GraphicsCommandList_SetGraphicsRootSignature(list_7, device.global_root_signature);
+            ID3D12GraphicsCommandList_IASetPrimitiveTopology(list_7, .TRIANGLELIST);
+
+        case .COMPUTE;
+            ID3D12GraphicsCommandList_SetComputeRootSignature(list_7, device.global_root_signature);
+    }
     ID3D12GraphicsCommandList_SetPipelineState(list_7, state);
-    ID3D12GraphicsCommandList_IASetPrimitiveTopology(list_7, .TRIANGLELIST);
 }
 
 resource_barrier :: (encoder:  *Command_Encoder, 
@@ -1456,20 +1466,20 @@ begin_render_pass :: (using encoder:     *Command_Encoder,
     dsv_handle := depth_attachment.view.cpu_handle;
     if depth_attachment.load_op == .CLEAR {
         using depth_attachment;
-        ID3D12GraphicsCommandList_ClearDepthStencilView(list_7, dsv_handle, D3D12_CLEAR_FLAGS.DEPTH, clear_depth, 0, 0, null);
+        ID3D12GraphicsCommandList_ClearDepthStencilView(list_7, dsv_handle, D3D12_CLEAR_FLAGS.DEPTH, depth, 0, 0, null);
     }
 
     ID3D12GraphicsCommandList_OMSetRenderTargets(list_7, xx color_attachments.count, rtv_handles.data, .FALSE, *dsv_handle);
 }
 
 begin_render_pass :: (using encoder:     *Command_Encoder, 
-color_attachments: [] Attachment) {
+                      color_attachments: [] Attachment) {
     shared_bootstrap_(encoder, color_attachments);
     ID3D12GraphicsCommandList_OMSetRenderTargets(list_7, xx color_attachments.count, rtv_handles.data, .FALSE, null);
 }
 
 shared_bootstrap_ :: (using encoder:     *Command_Encoder, 
-color_attachments: [] Attachment) #expand {
+                      color_attachments: [] Attachment) #expand {
     // PIXBeginEvent(encoder.list_7, COLOR, CSTR);
 
     assert(color_attachments.count <= MAX_COLOR_ATTACHMENTS);
@@ -1479,7 +1489,7 @@ color_attachments: [] Attachment) #expand {
     for color_attachments {
         rtv_handles[it_index] = it.view.cpu_handle;
         if it.load_op == .CLEAR {
-            ID3D12GraphicsCommandList_ClearRenderTargetView(list_7, it.view.cpu_handle, *it.clear_color, 0, null);
+            ID3D12GraphicsCommandList_ClearRenderTargetView(list_7, it.view.cpu_handle, *it.color, 0, null);
         }
     }
 }
@@ -1496,38 +1506,27 @@ end_render_pass :: (encoder: *Command_Encoder) {
 
 MAX_COLOR_ATTACHMENTS    :: 8;
 MAX_32BIT_PUSH_CONSTANTS :: 32;
+MAX_SURFACE_COUNT        :: 3;
 
 
 #if DEBUG {
-    d3d12_log :: (severity: D3D12_MESSAGE_SEVERITY, description: *u8) #no_context {
-        strlen :: (s: *u8) -> s64 #no_context {
-            count: s64 = 0;
-
-            while s.* {
-                count += 1;
-                s += 1;
-            }
-
-            return count;
-        }
-
-        s: string = ---;
-        s.data  = description;
-        s.count = strlen(description);
-
-        // @Incomplete
-    }
-
     d3d12_message_callback :: (category: D3D12_MESSAGE_CATEGORY, severity: D3D12_MESSAGE_SEVERITY, id: D3D12_MESSAGE_ID, description: *u8, user_data: *void) #c_call {
-        if #complete severity == {
-            case .CORRUPTION; #through;
-            case .ERROR;      #through;
-            case .WARNING;
-                if description  d3d12_log(severity, description);
+        device := cast(*Device) user_data;
 
-            case .INFO; #through;
-            case .MESSAGE;
-                if description  d3d12_log(severity, description);
+        push_context device.ctx {
+            msg := to_string(description);
+
+            if #complete severity == {
+                case .CORRUPTION; #through;
+                case .ERROR;
+                    log_error("%", msg);
+
+                case .WARNING;
+                    log("%", msg, flags=.WARNING);
+
+                case .INFO;
+                case .MESSAGE;
+            }
         }
     }
 }
@@ -1823,7 +1822,6 @@ to_d3d12_barrier_layout :: (state: Resource_State) -> D3D12_BARRIER_LAYOUT {
     }
 }
 
-
 to_srv_desc :: (using texture: *Texture) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
     using result := D3D12_SHADER_RESOURCE_VIEW_DESC.{
         Format                  = to_dxgi_format(texture.format),
@@ -2009,9 +2007,9 @@ deinit_command_queue :: (using queue: *Command_Queue) {
 }
 
 init_descriptor_heap :: (device: *Device, 
-heap:   *Descriptor_Heap,
-type:    D3D12_DESCRIPTOR_HEAP_TYPE, 
-count:   int) -> bool {
+                         heap:   *Descriptor_Heap,
+                         type:    D3D12_DESCRIPTOR_HEAP_TYPE, 
+                         count:   int) -> bool {
     heap.type = type;
 
     remember_allocators(heap,, device.allocator);

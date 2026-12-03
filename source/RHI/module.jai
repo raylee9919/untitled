@@ -85,6 +85,16 @@ Dimension :: enum u8 {
     CUBE;
 }
 
+Texture_Desc :: struct {
+    dimension:   Dimension;
+    format:      Format;
+    usage_flags: Usage_Flags;
+    width:       u32;
+    height:      u32;
+    mip_levels:  u16;
+    num_layers:  u16; // or array length
+}
+
 Format :: enum u16 {
     UNDEFINED :: 0;
 
@@ -224,6 +234,16 @@ Wait_Result :: enum u8 {
     ERROR   :: 0;
     SUCCESS :: 1;
     TIMEOUT :: 2;
+}
+
+Attachment :: struct {
+    view:     Render_View;
+    load_op:  Load_Op;
+    store_op: Store_Op;
+    union {
+        color: [4] float;
+        depth: float;
+    }
 }
 
 is_block_compressed :: (format: Format) -> bool {
