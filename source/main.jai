@@ -7,6 +7,7 @@ RES_X :: 1920;
 RES_Y :: 1080;
 
 SWAPCHAIN_LENGTH :: 3;
+FRAMES_IN_FLIGHT :: 2;
 
 frame_counter: u64 = 1;
 
@@ -40,8 +41,10 @@ main :: () {
     texture_allocator: Memory_Allocator;
     init_allocator(*device, *texture_allocator, .GPU_ONLY, .NON_RT_DS_TEXTURES, .NORMAL, false);
 
-    encoder: Command_Encoder;
-    init_command_encoder(*device, *encoder, .GRAPHICS);
+    encoders: [FRAMES_IN_FLIGHT] Command_Encoder;
+    for 0..FRAMES_IN_FLIGHT-1 {
+        init_command_encoder(*device, *encoders[it], .GRAPHICS);
+    }
 
     buf: Buffer;
     init_buffer(*device, *buf, *ma, .GPU_ONLY, 1024*1024, false);
@@ -97,18 +100,18 @@ main :: () {
         update_window_events();
 
         {
-            index := swapchain.current_backbuffer;
-            surface := *swapchain_textures[index];
-            render_view := render_views[index];
-
-            if frame_counter > SWAPCHAIN_LENGTH {
-                wait_for(*sem, frame_counter - SWAPCHAIN_LENGTH);
+            if frame_counter > FRAMES_IN_FLIGHT {
+                wait_for(*sem, frame_counter - FRAMES_IN_FLIGHT);
             }
 
-            // @Todo: multiple encoders per backbuffer
-            begin_command_encoder(*encoder);
+            surface := *swapchain_textures[swapchain.current_backbuffer];
+            render_view := render_views[swapchain.current_backbuffer];
+            encoder := *encoders[frame_counter % FRAMES_IN_FLIGHT];
 
-            // set_pipeline(*encoder, pipeline);
+            // @Todo: multiple encoders per backbuffer
+            begin_command_encoder(encoder);
+
+            // set_pipeline(encoder, pipeline);
 
             attachments: [1] Attachment = .[
                 .{
@@ -119,21 +122,21 @@ main :: () {
                 }
             ];
 
-            resource_barrier(*encoder, surface, .RENDER_TARGET);
+            resource_barrier(encoder, surface, .RENDER_TARGET);
 
-            begin_render_pass(*encoder, attachments);
+            begin_render_pass(encoder, attachments);
 
-            set_scissor(*encoder, .{0, 0, RES_X, RES_Y});
-            set_viewport(*encoder, .{0, 0, RES_X, RES_Y, 0, 1});
+            set_scissor(encoder, .{0, 0, RES_X, RES_Y});
+            set_viewport(encoder, .{0, 0, RES_X, RES_Y, 0, 1});
 
-            end_render_pass(*encoder);
+            end_render_pass(encoder);
 
-            resource_barrier(*encoder, surface, .PRESENT);
+            resource_barrier(encoder, surface, .PRESENT);
 
-            end_command_encoder(*encoder);
+            end_command_encoder(encoder);
 
 
-            submit(*encoder);
+            submit(encoder);
 
             present(*swapchain, 1);
 
