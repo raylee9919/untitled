@@ -1,5 +1,7 @@
 // Copyright Seong Woo Lee. All Rights Reserved.
 
+PIPELINE_CACHE_FILE :: "cache/pso.bin";
+
 WIN_X :: 1920;
 WIN_Y :: 1080;
 
@@ -11,9 +13,7 @@ FRAMES_IN_FLIGHT :: 2;
 
 frame_counter: u64 = 1;
 
-
 should_quit := false;
-
 
 
 main :: () {
@@ -57,7 +57,7 @@ main :: () {
 
         SHADER;
 
-        include_paths: [1] string = .[ "shader/" ];
+        include_paths: [1] string = .[ "asset/shader/" ];
 
         ok: bool;
         vs, ps: Shader_Module;
@@ -67,7 +67,8 @@ main :: () {
     }
 
     device: Device;
-    init_device(*device, temp);
+    pipeline_cache := read_entire_file(PIPELINE_CACHE_FILE, log_errors=false);
+    init_device(*device, pipeline_cache.data, pipeline_cache.count, temp); // @Temporary
 
     swapchain: Swapchain;
     success, swapchain_textures := init_swapchain(*device, *swapchain, window, RES_X, RES_Y, SWAPCHAIN_LENGTH);
@@ -111,9 +112,8 @@ main :: () {
     tex_view: Texture_View;
     init_texture_view(*device, *tex, *tex_view, .SAMPLED);
 
-    
     pipeline: Pipeline;
-    pipeline_desc := Pipeline_Desc.{
+    init_pipeline(device, *pipeline, .{
         type = .GRAPHICS,
         graphics = .{
             depth_enabled = false,
@@ -137,10 +137,11 @@ main :: () {
             vs = vs,
             ps = ps,
         }
-    };
+    }, "Hello, Sailor!");
 
 
-    init_pipeline(*device, *pipeline, pipeline_desc);
+    // @Temporary
+    write_entire_file(PIPELINE_CACHE_FILE, serialize_pipeline_library(device, temp));
 
 
     while !should_quit {
@@ -215,8 +216,7 @@ locate_data_folder :: () {
 #import "String";
 #import "Window_Creation";
 #import "Input";
-#import "Bit_Operations";
 #import "Random";
 
 using Math :: #import "Mathlib";
-using RHI  :: #import "RHI"(DEBUG = DEBUG, INCLUDE_SHADER_COMPILER = DEVELOPMENT);
+using RHI  :: #import "RHI"(DEBUG = DEBUG, LOAD_SHADER_COMPILER = DEVELOPMENT);

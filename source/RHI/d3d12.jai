@@ -40,6 +40,8 @@ Device :: struct {
     global_root_signature: *ID3D12RootSignature;
 
     d3d12ma: *D3D12MA.Allocator;
+
+    pipeline_library: *ID3D12PipelineLibrary;
 }
 
 Command_Queue :: struct {
@@ -154,7 +156,7 @@ Render_View :: struct {
 }
 
 Pipeline :: struct {
-    desc:   Pipeline_Desc;
+    type:   Pipeline_Type;
     state: *ID3D12PipelineState;
 }
 
@@ -189,7 +191,7 @@ Compute_Pipeline_Desc :: struct {
     // @Todo
 }
 
-init_device :: (device: *Device, allocator: Allocator) -> bool {
+init_device :: (device: *Device, pipeline_library_blob: *void, blob_size: s64, allocator: Allocator) -> bool {
     hr: HRESULT;
 
     device.ctx = context;
@@ -298,12 +300,21 @@ init_device :: (device: *Device, allocator: Allocator) -> bool {
             return false;
         }
 
-        ID3D12InfoQueue1_RegisterMessageCallback(info_queue_1, d3d12_message_callback, .D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, device, *device.callback_cookie);
+        deny := D3D12_MESSAGE_ID.[ .LOADPIPELINE_NAMENOTFOUND ];
+        filter := D3D12_INFO_QUEUE_FILTER.{
+            DenyList = {
+                NumIDs = deny.count,
+                pIDList = deny.data
+            }
+        };
+        ID3D12InfoQueue_AddStorageFilterEntries(info_queue_1, *filter);
+
+        ID3D12InfoQueue1_RegisterMessageCallback(info_queue_1, d3d12_message_callback, .FLAG_NONE, device, *device.callback_cookie);
         ID3D12InfoQueue_SetMuteDebugOutput(info_queue_1, .TRUE);
 
-        ID3D12InfoQueue_SetBreakOnSeverity(info_queue_0, .D3D12_MESSAGE_SEVERITY_CORRUPTION, .TRUE);
-        ID3D12InfoQueue_SetBreakOnSeverity(info_queue_0, .D3D12_MESSAGE_SEVERITY_ERROR,      .TRUE);
-        ID3D12InfoQueue_SetBreakOnSeverity(info_queue_0, .D3D12_MESSAGE_SEVERITY_WARNING,    .TRUE);
+        ID3D12InfoQueue_SetBreakOnSeverity(info_queue_1, .D3D12_MESSAGE_SEVERITY_CORRUPTION, .TRUE);
+        ID3D12InfoQueue_SetBreakOnSeverity(info_queue_1, .D3D12_MESSAGE_SEVERITY_ERROR,      .TRUE);
+        ID3D12InfoQueue_SetBreakOnSeverity(info_queue_1, .D3D12_MESSAGE_SEVERITY_WARNING,    .TRUE);
 
         device.info_queue_0 = info_queue_0;
         device.info_queue_1 = info_queue_1;
@@ -437,6 +448,18 @@ init_device :: (device: *Device, allocator: Allocator) -> bool {
         }
     }
 
+
+    // Initialize pipeline library
+    hr = ID3D12Device1_CreatePipelineLibrary(device.device_10, pipeline_library_blob, xx blob_size, *uid(ID3D12PipelineLibrary_UUID), xx *device.pipeline_library);
+    if hr == D3D12_ERROR_DRIVER_VERSION_MISMATCH {
+        log("Hardware or driver change detected. Recreating pipeline library from scratch.");
+        hr = ID3D12Device1_CreatePipelineLibrary(device.device_10, null, 0, *uid(ID3D12PipelineLibrary_UUID), xx *device.pipeline_library);
+    }
+
+    if FAILED(hr) {
+        log_error("Failed to create pipeline library.");
+        return false;
+    }
 
     return true;
 }
@@ -1262,8 +1285,8 @@ copy_texture_to_texture :: (encoder: *Command_Encoder, dst: *Texture, src: *Text
     // @Todo
 }
 
-init_pipeline :: (device: *Device, pipeline: *Pipeline, desc: Pipeline_Desc, cache: *void = null, size: int = 0) -> bool {
-    pipeline.desc = desc;
+init_pipeline :: (device: Device, pipeline: *Pipeline, desc: Pipeline_Desc, key: string) -> bool {
+    pipeline.type = desc.type;
 
     if #complete desc.type == {
         case .GRAPHICS;
@@ -1357,11 +1380,26 @@ init_pipeline :: (device: *Device, pipeline: *Pipeline, desc: Pipeline_Desc, cac
                 StencilEnable = ifx stencil_enabled then .TRUE else .FALSE;
             }
 
-            hr := ID3D12Device_CreateGraphicsPipelineState(device.device_10, *pipeline_desc, *uid(ID3D12PipelineState_UUID), xx *pipeline.state);
+
+            wide_key := cast(*s16) utf8_to_wide(key);
+            hr := ID3D12PipelineLibrary_LoadGraphicsPipeline(device.pipeline_library, wide_key, *pipeline_desc, *uid(ID3D12PipelineState_UUID), xx *pipeline.state);
             if FAILED(hr) {
-                log_error("Failed to create graphics pipeline state.");
-                return false;
+                hr = ID3D12Device_CreateGraphicsPipelineState(device.device_10, *pipeline_desc, *uid(ID3D12PipelineState_UUID), xx *pipeline.state);
+                if FAILED(hr) {
+                    log_error("Failed to create graphics pipeline state.");
+                    return false;
+                }
+
+                hr = ID3D12PipelineLibrary_StorePipeline(device.pipeline_library, wide_key, pipeline.state);
+                if FAILED(hr) {
+                    log_error("Failed to store pipeline.");
+                    return false;
+                }
+                log("Created pipeline '%'.", key);
+            } else {
+                log("Loaded pipeline '%' from the cache.", key);
             }
+
 
         case .COMPUTE;
             // @Todo
@@ -1376,8 +1414,8 @@ deinit_pipeline :: (using pipeline: *Pipeline) {
     memset(pipeline, 0, size_of(Pipeline));
 }
 
-set_pipeline :: (using encoder: *Command_Encoder, using pipeline: Pipeline) {
-    if #complete desc.type == {
+set_pipeline :: (using encoder: *Command_Encoder, pipeline: Pipeline) {
+    if #complete pipeline.type == {
         case .GRAPHICS;
             ID3D12GraphicsCommandList_SetGraphicsRootSignature(list_7, device.global_root_signature);
             ID3D12GraphicsCommandList_IASetPrimitiveTopology(list_7, .TRIANGLELIST);
@@ -1385,7 +1423,20 @@ set_pipeline :: (using encoder: *Command_Encoder, using pipeline: Pipeline) {
         case .COMPUTE;
             ID3D12GraphicsCommandList_SetComputeRootSignature(list_7, device.global_root_signature);
     }
-    ID3D12GraphicsCommandList_SetPipelineState(list_7, state);
+    ID3D12GraphicsCommandList_SetPipelineState(list_7, pipeline.state);
+}
+
+serialize_pipeline_library :: (device: Device, allocator: Allocator) -> string {
+    size := ID3D12PipelineLibrary_GetSerializedSize(device.pipeline_library);
+    data := alloc(xx size,, allocator);
+
+    if FAILED(ID3D12PipelineLibrary_Serialize(device.pipeline_library, data, size)) {
+        log_error("Failed to serialize pipeline.");
+        free(data,, allocator);
+        return .{};
+    }
+
+    return .{xx size, data};
 }
 
 resource_barrier :: (encoder:  *Command_Encoder, 
@@ -1508,10 +1559,10 @@ MAX_SURFACE_COUNT        :: 3;
             if #complete severity == {
                 case .CORRUPTION; #through;
                 case .ERROR;
-                    log_error("%", msg);
+                    log_error("%: %", id, msg);
 
                 case .WARNING;
-                    log("%", msg, flags=.WARNING);
+                    log("%: %", id, msg, flags=.WARNING);
 
                 case .INFO;
                 case .MESSAGE;

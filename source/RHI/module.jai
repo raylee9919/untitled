@@ -1,13 +1,15 @@
 // Copyright Seong Woo Lee. All Rights Reserved.
 
-#module_parameters(DEBUG: bool, INCLUDE_SHADER_COMPILER: bool);
+#module_parameters(DEBUG: bool, LOAD_SHADER_COMPILER: bool);
+
 
 #if OS == .WINDOWS {
     #load "d3d12.jai";
 }
-#load "shader.jai";
 
-#scope_export 
+#if LOAD_SHADER_COMPILER {
+    #load "shader.jai";
+}
 
 Command_Type :: enum u8 {
     GRAPHICS;
