@@ -41,13 +41,13 @@ build :: () {
     }
 
     if build_debug {
-        print("Debug build\n");
+        print_color("Debug build\n", color=.GREEN);
         set_optimization(*options, .DEBUG);
         options.backend           = .X64;
         options.output_path       = path_join(BUILD_PATH, "debug", separator = "/");
         options.intermediate_path = path_join(options.output_path, "intermediate", separator = "/");
     } else {
-        print("Release build\n");
+        print_color("Release build\n", color=.YELLOW);
         set_optimization(*options, .OPTIMIZED);
         options.backend           = .LLVM;
         options.output_path       = path_join(BUILD_PATH, "release", separator = "/");
@@ -104,4 +104,5 @@ make_dir :: (dir: string) -> bool {
 #import "String";
 #import "File";
 #import "File_Utilities";
+#import "Print_Color";
 

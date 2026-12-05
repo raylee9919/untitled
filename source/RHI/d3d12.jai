@@ -89,19 +89,6 @@ Semaphore :: struct {
     event:  HANDLE;
 }
 
-Sampler_Desc :: struct {
-    filter:          Texture_Filter;
-    address_u:       Address_Mode;
-    address_v:       Address_Mode;
-    address_w:       Address_Mode;
-    max_anisotropy:  u32;
-    compare_op:      Compare_Op;
-    border_color:    [4] float;
-    mip_lod_bias:    float;
-    min_lod:         float;
-    max_lod:         float;
-}
-
 Sampler :: struct {
     descriptor: Descriptor;
 }
@@ -634,7 +621,7 @@ deinit_semaphore :: (using s: *Semaphore) {
     }
 }
 
-wait_for :: (using s: *Semaphore, value: u64, milliseconds: s32 = -1) -> Wait_Result {
+wait_for :: (using s: Semaphore, value: u64, milliseconds: s32 = -1) -> Wait_Result {
     timeout: u32 = ifx milliseconds < 0 then INFINITE else cast(u32) milliseconds;
     if get_completed_value(s) < value {
         ID3D12Fence_SetEventOnCompletion(fence, value, event);
@@ -647,11 +634,11 @@ wait_for :: (using s: *Semaphore, value: u64, milliseconds: s32 = -1) -> Wait_Re
     return .SUCCESS;
 }
 
-get_completed_value :: (using s: *Semaphore) -> u64 {
+get_completed_value :: (using s: Semaphore) -> u64 {
     return ID3D12Fence_GetCompletedValue(fence);
 }
 
-init_sampler :: (device: *Device, s: *Sampler, using desc: Sampler_Desc) {
+init_sampler :: (device: Device, s: *Sampler, using desc: Sampler_Desc) {
     s.descriptor = alloc_descriptor(*device.sampler_heap);
 
     compare := (compare_op != .ALWAYS);
@@ -866,7 +853,7 @@ draw_indexed :: (encoder:       *Command_Encoder,
     ID3D12GraphicsCommandList_DrawIndexedInstanced(encoder.list_7, num_indices, num_instances, first_index, cast(s32) first_vertex, first_instance);
 }
 
-signal :: (device: *Device, type: Command_Type, semaphore: *Semaphore, value: u64) {
+signal :: (device: *Device, type: Command_Type, semaphore: Semaphore, value: u64) {
     if #complete type == {
         case .GRAPHICS;
             ID3D12CommandQueue_Signal(device.graphics_queue.queue_0, semaphore.fence, value);

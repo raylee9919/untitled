@@ -45,6 +45,19 @@ Compare_Op :: enum u8 {
     GREATER_EQUAL;
 }
 
+Sampler_Desc :: struct {
+    filter:          Texture_Filter;
+    address_u:       Address_Mode;
+    address_v:       Address_Mode;
+    address_w:       Address_Mode;
+    max_anisotropy:  u32;
+    compare_op:      Compare_Op;
+    border_color:    [4] float;
+    mip_lod_bias:    float;
+    min_lod:         float;
+    max_lod:         float;
+}
+
 Allocation_Kind :: enum u8 {
     BUFFER             :: 0;
     NON_RT_DS_TEXTURES :: 1;
