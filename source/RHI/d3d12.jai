@@ -11,14 +11,6 @@
 #program_export D3D12SDKVersion: u32 = 619; // @Todo: Check if it works as expected.
 #program_export D3D12SDKPath:   *u8  = ".\\.";
 
-#import "Windows";
-#import "Windows_Utf8";
-#import "d3d_compiler";
-#import "ThirdParty/DXGI";
-#import "ThirdParty/D3D12";
-#load   "D3D12MemoryAllocator/bindings.jai";
-
-
 Device :: struct {
     factory_6: *IDXGIFactory6;
     device_0:  *ID3D12Device;
@@ -189,11 +181,8 @@ Graphics_Pipeline_Desc :: struct {
     conservative_raster: bool;
 
     // Bytecodes
-    vs_data: *void;
-    vs_size:  u64;
-
-    ps_data: *void;
-    ps_size:  u64;
+    vs: Shader_Module;
+    ps: Shader_Module;
 }
 
 Compute_Pipeline_Desc :: struct {
@@ -570,7 +559,7 @@ deinit_command_encoder :: (using encoder: *Command_Encoder) {
     }
 }
 
-begin_command_encoder :: (using encoder: *Command_Encoder) {
+begin :: (using encoder: *Command_Encoder) {
     assert(!is_encoding);
     is_encoding = true;
     ID3D12CommandAllocator_Reset(allocator);
@@ -583,7 +572,7 @@ begin_command_encoder :: (using encoder: *Command_Encoder) {
     }
 }
 
-end_command_encoder :: (using encoder: *Command_Encoder) {
+end :: (using encoder: *Command_Encoder) {
     assert(is_encoding);
     is_encoding = false;
     ID3D12GraphicsCommandList_Close(list_7);
@@ -1284,11 +1273,11 @@ init_pipeline :: (device: *Device, pipeline: *Pipeline, desc: Pipeline_Desc, cac
                 pRootSignature = device.global_root_signature,
 
                 // No DS, HS, GS. They are failed experiments. No SO atm.
-                VS.pShaderBytecode = vs_data,
-                VS.BytecodeLength  = vs_size,
+                VS.pShaderBytecode = vs.data,
+                VS.BytecodeLength  = xx vs.size,
 
-                PS.pShaderBytecode = ps_data,
-                PS.BytecodeLength  = ps_size,
+                PS.pShaderBytecode = ps.data,
+                PS.BytecodeLength  = xx ps.size,
 
                 InputLayout = .{null,0},
                 PrimitiveTopologyType = .TRIANGLE,
@@ -2070,3 +2059,10 @@ is_shader_visible :: (type: D3D12_DESCRIPTOR_HEAP_TYPE) -> bool {
 D3D12CalcSubresource :: (MipSlice: u32, ArraySlice: u32, PlaneSlice: u32, MipLevels: u32, ArraySize: u32) -> u32 {
     return MipSlice + ArraySlice * MipLevels + PlaneSlice * MipLevels * ArraySize;
 }
+
+#import "Windows";
+#import "Windows_Utf8";
+#import "d3d_compiler";
+#import "ThirdParty/DXGI";
+#import "ThirdParty/D3D12";
+#load   "D3D12MemoryAllocator/bindings.jai";

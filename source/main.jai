@@ -21,6 +21,51 @@ main :: () {
 
     window := create_window(WIN_X, WIN_Y, "untitled");
 
+    #if DEVELOPMENT {
+        compiler: Shader_Compiler;
+        init_shader_compiler(*compiler);
+
+        source := #string SHADER
+
+        struct PS_Input {
+            float4 sv_position : SV_POSITION;
+            float4 color: VERTEX_COLOR;
+        };
+
+        PS_Input main_vs(uint vertex_id : SV_VertexID) {
+            PS_Input result;
+            float2 xy;
+            float4 c;
+            if (vertex_id == 0) {
+                xy = float2(-1.0, -1.0);
+                c = float4(1.0, 0.0, 0.0, 1.0);
+            } else if (vertex_id == 1) {
+                xy = float2(1.0, -1.0);
+                c = float4(0.0, 1.0, 0.0, 1.0);
+            } else {
+                xy = float2(0.0, 1.0);
+                c = float4(0.0, 0.0, 1.0, 1.0);
+            }
+            result.sv_position = float4(xy, 0.0, 1.0);
+            result.color = c;
+            return result;
+        }
+
+        float4 main_ps(PS_Input input) : SV_TARGET {
+            return input.color;
+        }
+
+        SHADER;
+
+        include_paths: [1] string = .[ "shader/" ];
+
+        ok: bool;
+        vs, ps: Shader_Module;
+
+        ok, vs = compile(compiler, .VS, source, "main_vs", debug=false, optimize=true, include_paths, log_name="myshader", temp);
+        ok, ps = compile(compiler, .PS, source, "main_ps", debug=false, optimize=true, include_paths, log_name="myshader", temp);
+    }
+
     device: Device;
     init_device(*device, temp);
 
@@ -88,10 +133,14 @@ main :: () {
             cull_mode = .NONE,
             enable_depth_clip = false,
             conservative_raster = false,
+
+            vs = vs,
+            ps = ps,
         }
     };
 
-    // init_pipeline(*device, *pipeline, pipeline_desc);
+
+    init_pipeline(*device, *pipeline, pipeline_desc);
 
 
     while !should_quit {
@@ -104,14 +153,14 @@ main :: () {
                 wait_for(*sem, frame_counter - FRAMES_IN_FLIGHT);
             }
 
-            surface := *swapchain_textures[swapchain.current_backbuffer];
+            surface_texture := *swapchain_textures[swapchain.current_backbuffer];
             render_view := render_views[swapchain.current_backbuffer];
             encoder := *encoders[frame_counter % FRAMES_IN_FLIGHT];
 
             // @Todo: multiple encoders per backbuffer
-            begin_command_encoder(encoder);
+            begin(encoder);
 
-            // set_pipeline(encoder, pipeline);
+            set_pipeline(encoder, pipeline);
 
             attachments: [1] Attachment = .[
                 .{
@@ -122,19 +171,20 @@ main :: () {
                 }
             ];
 
-            resource_barrier(encoder, surface, .RENDER_TARGET);
+            resource_barrier(encoder, surface_texture, .RENDER_TARGET);
 
             begin_render_pass(encoder, attachments);
 
             set_scissor(encoder, .{0, 0, RES_X, RES_Y});
             set_viewport(encoder, .{0, 0, RES_X, RES_Y, 0, 1});
 
+            draw(encoder, 3, 1, 0, 0);
+
             end_render_pass(encoder);
 
-            resource_barrier(encoder, surface, .PRESENT);
+            resource_barrier(encoder, surface_texture, .PRESENT);
 
-            end_command_encoder(encoder);
-
+            end(encoder);
 
             submit(encoder);
 
@@ -169,4 +219,4 @@ locate_data_folder :: () {
 #import "Random";
 
 using Math :: #import "Mathlib";
-using RHI  :: #import "RHI"(DEBUG = DEBUG);
+using RHI  :: #import "RHI"(DEBUG = DEBUG, INCLUDE_SHADER_COMPILER = DEVELOPMENT);

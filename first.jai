@@ -84,6 +84,7 @@ build :: () {
     else            add_build_string("DEBUG :: false;", w);
 
     add_build_string("PACKAGED :: false;", w); // @Incomplete
+    add_build_string("DEVELOPMENT :: true;", w); // @Incomplete
     
     add_build_file("source/main.jai", w);
 

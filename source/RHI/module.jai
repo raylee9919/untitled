@@ -1,10 +1,13 @@
 // Copyright Seong Woo Lee. All Rights Reserved.
 
-#module_parameters(DEBUG := false);
+#module_parameters(DEBUG: bool, INCLUDE_SHADER_COMPILER: bool);
 
 #if OS == .WINDOWS {
     #load "d3d12.jai";
 }
+#load "shader.jai";
+
+#scope_export 
 
 Command_Type :: enum u8 {
     GRAPHICS;
@@ -262,6 +265,8 @@ is_block_compressed :: (format: Format) -> bool {
             return false;
     }
 }
+
+#scope_file
 
 #import "Basic";
 #import "Bit_Operations";
